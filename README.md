@@ -14,13 +14,30 @@
 
 ## 工作原理
 
-1. **收集**：通过 GitHub Search API 执行多条 query（按 `topic` 与关键词，叠加 `stars:>` 与 `created:>` 过滤），汇总去重得到候选项目池。
-2. **计算增量**：读取仓库内 `data/snapshots/` 目录下的上一次快照 JSON，计算每个项目相对上周的 `star` 增量。首次运行无快照时，按总 star 数排序。
-3. **生成周报**：取增量（或总 star）最高的前 N 个项目，生成中文 Markdown 与 HTML 周报，写入 `output/`。
-4. **发送邮件**：若配置了 SMTP 环境变量，则用 `smtplib` 发送 HTML 邮件；未配置时只打印到标准输出并写文件，不发送。
-5. **保存快照**：把本周各项目 star 数写入 `data/snapshots/snapshot-YYYY-MM-DD.json`，由工作流提交回 `main`，供下次运行对比。
+目标：**发现新兴起的 AI 项目**——包括刚开源、star 起飞的新面孔，而不只是总 star 排行榜上的常客。
 
-周报每个项目包含：名称、链接、7 天 star 增量、总 star、一句话描述、主要语言。
+1. **宽撒网**：通过 GitHub Search API 执行 50+ 条 query：
+   - 22 个 AI 主题（覆盖单复数/同义变体，如 `ai-agent` 与 `ai-agents` 是不同 topic）
+   - 8 组关键词（搜仓库名/描述，如 "agent framework"、"ai gateway"）
+   - **按创建时间的低门槛窗口查询**（近 7 天 `stars:>5`、近 30 天 `stars:>20`、近 90 天 `stars:>100`）
+     —— 专门抓“昨天才开源”的新项目；新项目往往还没打 topic，所以同时用名字/描述关键词搜
+2. **回访旧池**：上周快照中的项目（按 star 取前 500）逐个 `GET /repos` 刷新，
+   即使某项目本周跌出搜索结果，它的增量数据也不会丢失。
+3. **AI 相关性过滤**：topic 命中 AI 集合，或名字/描述含 AI 关键词；滤掉 `topic:ai`
+   混进来的非 AI 项目（UI 组件库、面试指南等）。
+4. **计算增量**：上周也在池中的项目得到精确 7 天 star 增量；新面孔无基线，
+   用「动量 = 总 star ÷ 开源至今天数」排序。
+5. **生成周报**（三个板块，见下）并发送邮件；未配置 SMTP 时只写文件。
+6. **保存快照**：把本周数据（含 `created_at`）写入 `data/snapshots/snapshot-YYYY-MM-DD.json`
+   并由工作流提交回 `main`，供下次对比。
+
+### 周报板块
+
+| 板块 | 收录条件 | 排序 | 回答的问题 |
+| --- | --- | --- | --- |
+| 🚀 七日增速榜 | 上周就在池中 | 精确 7 天 star 增量 | 谁在真金白银地涨 |
+| 🌟 新上榜黑马 | 上周不在池中，star ≥ 300 | 动量（star/天） | 哪些项目突然崛起了 |
+| 🐣 新开源项目 | 创建 ≤ 7 天 | 总 star（≈周增量） | 这周刚开源的新东西 |
 
 ---
 
@@ -147,10 +164,17 @@ python -m ai_trending_digest
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `TOP_N` | `30` | 周报展示项目数 |
-| `SEARCH_PER_PAGE` | `40` | 每条搜索 query 单页返回数 |
-| `MIN_STARS` | `100` | 候选池最小 star 阈值 |
-| `RECENT_CREATED_DAYS` | `30` | 「近期新建」回看天数 |
+| `TOP_MAIN` | `25` | 增速榜条数 |
+| `TOP_NEW_FACES` | `15` | 新上榜黑马条数 |
+| `TOP_NEW_REPOS` | `15` | 新开源项目条数 |
+| `NEW_FACE_MIN_STARS` | `300` | 新上榜黑板的最低总 star |
+| `NEW_REPO_DAYS` | `7` | “新开源”板块的创建窗口（天） |
+| `WEEK_DAYS` | `7` | 增量对比窗口（天） |
+| `REFETCH_MAX` | `500` | 每周回访旧池项目数上限 |
+| `REFETCH_MIN_STARS` | `150` | 低于此 star 的旧池项目不回访 |
+| `SNAPSHOT_MAX_REPOS` | `2000` | 快照最多保留项目数 |
+| `SEARCH_PER_PAGE` | `100` | 每条搜索 query 单页返回数 |
+| `MIN_STARS` | `100` | 主查询候选池最小 star 阈值 |
 | `OUTPUT_DIR` | `./output` | 周报输出目录 |
 | `SNAPSHOT_DIR` | `./data/snapshots` | 快照目录 |
 | `REPORT_SUBJECT` | `AI 热门项目周报 - 日期` | 邮件主题 |
@@ -159,7 +183,8 @@ python -m ai_trending_digest
 
 ## 注意事项
 
-- **API 限流**：GitHub Search API 鉴权后限制为 30 次/分钟。脚本在每次请求间留有间隔并对 403/429 做指数退避重试。若候选 query 较多且配额紧张，可设置 `GH_TOKEN`（PAT）以使用更高配额。
-- **首次运行**：无上周快照时按总 star 数排序，周报中「7 天 star 增量」列显示「—（首次运行）」；本次会保存快照，下次运行即可计算真实增量。
+- **API 限流**：Search API 鉴权后限制 30 次/分钟（脚本按 2.2s/次 节流，全程约 54 次搜索）+ 回访旧池约 500 次 `GET /repos`（Core API 5000 次/小时配额内）。全程约 5-7 分钟。若想更从容可设置 `GH_TOKEN`（PAT）。
+- **首次运行**：无上周快照时增速榜为空，项目会出现在「新上榜黑马」与「新开源」板块；本次运行保存快照后，下周起即可计算精确 7 天增量。
 - **快照提交**：工作流运行结束后会把当周快照提交回 `main` 分支（使用 `github-actions[bot]` 身份，依赖 `contents: write` 权限）。若你设置了分支保护规则阻止直接推送，请改为允许 bot 推送或调整为 PR 流程。
+- **已知局限**：新面孔没有上周基线，增量无法精确计算，只能用动量（总star/天数）近似排序；它在池中待满一周后即转为精确增量。
 - **邮件发送**：仅当 `SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASS/TO_EMAIL` 全部配置时才发送，否则自动跳过。Gmail 建议使用端口 `465`（SSL）。

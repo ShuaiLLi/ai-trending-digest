@@ -1,6 +1,11 @@
 """GitHub Search API 收集器。
 
-使用 GitHub REST Search API 按主题/关键词收集 AI 相关项目。
+策略（目标是「发现新兴项目」而非「大项目排行」）：
+1. 宽撒网：多 topic 变体 + 关键词 + 按创建时间的低门槛窗口查询
+   （新项目往往还没打 topic，所以名字/描述关键词也要搜）。
+2. 逐仓库回访上周快照成员（见 refetch），保证增速连续性。
+3. AI 相关性过滤，滤掉 topic:ai 混入的非 AI 大库。
+
 纯标准库实现（urllib），无外部依赖。
 """
 
@@ -17,8 +22,8 @@ from . import config
 
 GITHUB_API = "https://api.github.com"
 
-# Search API 鉴权后 30 次/分钟；这里保守地在每次请求间留一点间隔。
-SEARCH_RATE_SLEEP = 1.0
+# Search API 鉴权后限制 30 次/分钟；2.2s 间隔 ≈ 27 次/分钟，留出余量。
+SEARCH_RATE_SLEEP = 2.2
 
 
 class GitHubAPIError(RuntimeError):
@@ -28,16 +33,20 @@ class GitHubAPIError(RuntimeError):
         self.body = body
 
 
-def _request(url: str, token: str | None) -> Any:
-    """发起一次 GET 请求并返回解析后的 JSON。带简单的重试。"""
-    headers = {
+def _headers(token: str | None) -> dict:
+    h = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "ai-trending-digest",
     }
     if token:
-        headers["Authorization"] = f"Bearer {token}"
+        h["Authorization"] = f"Bearer {token}"
+    return h
 
+
+def _request(url: str, token: str | None) -> Any:
+    """发起一次 GET 请求并返回解析后的 JSON。带限流退避重试。"""
+    headers = _headers(token)
     last_err: Exception | None = None
     for attempt in range(3):
         req = urllib.request.Request(url, headers=headers)
@@ -50,7 +59,6 @@ def _request(url: str, token: str | None) -> Any:
                 body = e.read().decode("utf-8", errors="replace")
             except Exception:
                 pass
-            # 403 可能是 rate limit / abuse detection -> 等待重试
             if e.code in (403, 429) and attempt < 2:
                 wait = 2 ** attempt * 5
                 print(f"  [warn] {e.code} 触发限流，等待 {wait}s 后重试：{body[:120]}")
@@ -68,44 +76,62 @@ def _request(url: str, token: str | None) -> Any:
 
 
 def _build_queries() -> list[str]:
-    """构造搜索 query 列表（不含排序与分页参数）。"""
+    """构造全部搜索 query（不含排序与分页参数）。"""
     queries: list[str] = []
     min_stars = config.MIN_STARS
 
-    # 按主题（热门整体）
+    # 1. 按主题（覆盖单复数/同义变体）
     for topic in config.TOPICS:
         queries.append(f"topic:{topic} stars:>{min_stars}")
 
-    # 关键词
+    # 2. 关键词
     for kw in config.KEYWORDS:
         queries.append(f"{kw} stars:>{min_stars}")
 
-    # 近期新建的高星项目（增长可能很快）
-    since = config.recent_created_date()
-    for topic in ("llm", "ai-agent", "mcp", "rag"):
-        queries.append(f"topic:{topic} created:>{since} stars:>{max(50, min_stars // 2)}")
+    # 3. 按创建时间窗口抓"新开源"项目（低 star 门槛）
+    for days, floor in config.YOUNG_TOPIC_WINDOWS:
+        since = config.days_ago_iso(days)
+        for topic in config.YOUNG_TOPICS:
+            queries.append(f"topic:{topic} created:>{since} stars:>{floor}")
+
+    days, floor = config.YOUNG_KEYWORD_WINDOW
+    since = config.days_ago_iso(days)
+    for kw in config.YOUNG_KEYWORDS:
+        queries.append(f"{kw} created:>{since} stars:>{floor}")
 
     return queries
 
 
 def _search_repositories(query: str, token: str | None) -> list[dict]:
-    """执行一次 search/repositories，返回 items 列表。"""
-    params = {
-        "q": query,
-        "sort": "stars",
-        "order": "desc",
-        "per_page": str(config.SEARCH_PER_PAGE),
-    }
-    url = f"{GITHUB_API}/search/repositories?{urllib.parse.urlencode(params)}"
-    data = _request(url, token)
-    return data.get("items", [])
+    """执行一次 search/repositories（可分页），返回 items 列表。"""
+    items: list[dict] = []
+    for page in range(1, config.PAGES_PER_QUERY + 1):
+        params = {
+            "q": query,
+            "sort": "stars",
+            "order": "desc",
+            "per_page": str(config.SEARCH_PER_PAGE),
+            "page": str(page),
+        }
+        url = f"{GITHUB_API}/search/repositories?{urllib.parse.urlencode(params)}"
+        try:
+            data = _request(url, token)
+        except GitHubAPIError as e:
+            print(f"  [error] 搜索失败（已跳过）: {e}")
+            return items
+        page_items = data.get("items", [])
+        items.extend(page_items)
+        if len(page_items) < config.SEARCH_PER_PAGE:
+            break
+        if page < config.PAGES_PER_QUERY:
+            time.sleep(SEARCH_RATE_SLEEP)
+    return items
 
 
 def _normalize(item: dict) -> dict:
     """从 search item 提取我们关心的字段。"""
     return {
         "full_name": item.get("full_name", ""),
-        "name": item.get("name", ""),
         "html_url": item.get("html_url", ""),
         "description": item.get("description") or "",
         "language": item.get("language") or "未指定",
@@ -113,35 +139,68 @@ def _normalize(item: dict) -> dict:
         "topics": item.get("topics", []) or [],
         "created_at": item.get("created_at", ""),
         "pushed_at": item.get("pushed_at", ""),
-        "open_issues": item.get("open_issues_count", 0),
-        "forks": item.get("forks_count", 0),
     }
 
 
-def collect() -> list[dict]:
-    """收集 AI 相关项目，去重后返回标准化列表。"""
+def collect() -> tuple[list[dict], dict]:
+    """收集 AI 相关项目，去重 + AI 相关性过滤后返回 (列表, 统计)。"""
     token = config.github_token()
     if not token:
         print("[warn] 未检测到 GITHUB_TOKEN / GH_TOKEN，将以匿名方式调用（配额极低，可能失败）。")
 
     queries = _build_queries()
-    print(f"[info] 共 {len(queries)} 条搜索 query。")
+    print(f"[info] 共 {len(queries)} 条搜索 query（每页 {config.SEARCH_PER_PAGE} 条）。")
 
     merged: dict[str, dict] = {}
     for i, q in enumerate(queries, 1):
         print(f"[info] ({i}/{len(queries)}) 搜索: {q}")
-        try:
-            items = _search_repositories(q, token)
-        except GitHubAPIError as e:
-            print(f"  [error] 搜索失败，跳过: {e} (body={e.body[:120]})")
-            time.sleep(SEARCH_RATE_SLEEP)
-            continue
-        for item in items:
+        for item in _search_repositories(q, token):
             norm = _normalize(item)
             if norm["full_name"]:
-                # 保留首次出现的（已按 stars 排序），并合并来自多条 query 的命中
                 merged.setdefault(norm["full_name"], norm)
         time.sleep(SEARCH_RATE_SLEEP)
 
-    print(f"[info] 去重后候选项目数: {len(merged)}")
-    return list(merged.values())
+    total = len(merged)
+    # AI 相关性过滤
+    filtered = {
+        name: r
+        for name, r in merged.items()
+        if config.is_ai_relevant(name, r["description"], r["topics"])
+    }
+    stats = {"queries": len(queries), "candidates": total, "after_filter": len(filtered)}
+    print(f"[info] 去重后候选 {total} 个，AI 相关性过滤后 {len(filtered)} 个（滤掉 {total - len(filtered)} 个）。")
+    return list(filtered.values()), stats
+
+
+def refetch_previous_pool(
+    previous: dict[str, Any] | None, token: str | None
+) -> tuple[dict[str, dict], int]:
+    """逐个回访上周快照中的项目，刷新 star 等字段。
+
+    返回 (full_name -> 最新数据, 实际回访数)。404（改名/删除）的仓库会被跳过。
+    """
+    if not previous or not config.REFETCH_ENABLED:
+        return {}, 0
+
+    # 按 star 降序挑前 REFETCH_MAX 个回访（控制请求量）
+    names = sorted(
+        (n for n, v in previous.items() if v.get("stars", 0) >= config.REFETCH_MIN_STARS),
+        key=lambda n: previous[n].get("stars", 0),
+        reverse=True,
+    )[: config.REFETCH_MAX]
+
+    refreshed: dict[str, dict] = {}
+    for i, name in enumerate(names, 1):
+        try:
+            data = _request(f"{GITHUB_API}/repos/{name}", token)
+        except GitHubAPIError as e:
+            print(f"  [warn] 回访 {name} 失败: {e}")
+            time.sleep(config.REFETCH_SLEEP)
+            continue
+        refreshed[name] = _normalize(data)
+        if i % 50 == 0:
+            print(f"[info] 回访进度 {i}/{len(names)}")
+        time.sleep(config.REFETCH_SLEEP)
+
+    print(f"[info] 回访完成：{len(refreshed)}/{len(names)} 个成功刷新。")
+    return refreshed, len(refreshed)

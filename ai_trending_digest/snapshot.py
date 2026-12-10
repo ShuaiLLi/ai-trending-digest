@@ -1,7 +1,7 @@
 """快照管理：保存/加载每周 star 快照，用于计算 7 天 star 增量。
 
 快照文件存于 data/snapshots/ 目录，命名为 snapshot-YYYY-MM-DD.json。
-内容：{"snapshot_at": ISO, "repos": {full_name: {"stars": int, ...}}}
+内容：{"snapshot_at": ISO, "repos": {full_name: {"stars", "created_at", ...}}}
 """
 
 from __future__ import annotations
@@ -48,31 +48,32 @@ def load_previous_snapshot(today: str | None = None) -> dict[str, Any] | None:
 
 
 def save_snapshot(repos: list[dict]) -> str:
-    """保存今天的快照，返回写入路径。"""
+    """保存今天的快照（按 star 截断到 SNAPSHOT_MAX_REPOS），返回写入路径。"""
     d = config.snapshot_dir()
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, f"snapshot-{_today_str()}.json")
+
+    trimmed = sorted(repos, key=lambda r: r["stars"], reverse=True)[: config.SNAPSHOT_MAX_REPOS]
     payload = {
         "snapshot_at": datetime.now(timezone.utc).isoformat(),
         "repos": {
             r["full_name"]: {
                 "stars": r["stars"],
                 "language": r.get("language"),
+                "created_at": r.get("created_at"),
                 "pushed_at": r.get("pushed_at"),
             }
-            for r in repos
+            for r in trimmed
         },
     }
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
-    print(f"[info] 快照已保存: {path}")
+    print(f"[info] 快照已保存: {path}（{len(trimmed)} 个项目，超出部分按 star 截断）")
     return path
 
 
-def compute_deltas(
-    repos: list[dict], previous: dict[str, Any] | None
-) -> list[dict]:
-    """为每个 repo 计算并写入 star_delta 字段。无快照时 delta 设为 None。"""
+def compute_deltas(repos: list[dict], previous: dict[str, Any] | None) -> list[dict]:
+    """为每个 repo 计算并写入 star_delta（None=上周不在池中，是新面孔）。"""
     for r in repos:
         if previous and r["full_name"] in previous:
             r["star_delta"] = r["stars"] - previous[r["full_name"]].get("stars", r["stars"])
