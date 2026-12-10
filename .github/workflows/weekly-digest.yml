@@ -1,0 +1,65 @@
+name: AI Trending Weekly Digest
+
+on:
+  # 每周一北京时间 09:00（即 UTC 周一 01:00）定时运行
+  schedule:
+    - cron: "0 1 * * 1"
+  # 支持手动触发
+  workflow_dispatch:
+
+permissions:
+  contents: write   # 用于把每周快照提交回 main 分支
+
+concurrency:
+  group: weekly-digest
+  cancel-in-progress: false
+
+jobs:
+  build-and-send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 运行周报收集脚本
+        env:
+          # GitHub API token：优先用 GH_TOKEN（可选 secret，配额更高），否则用 Actions 内置 token
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # SMTP 配置（全部来自 repo secrets；缺失时脚本自动跳过发送，仅写文件）
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          TO_EMAIL: ${{ secrets.TO_EMAIL }}
+        run: python -m ai_trending_digest
+
+      - name: 上传周报产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-digest-output
+          path: output/
+          if-no-files-found: ignore
+
+      - name: 提交本周快照到 main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/snapshots/snapshot-*.json
+          if git diff --cached --quiet; then
+            echo "快照无变化，无需提交。"
+          else
+            git commit -m "chore: 更新每周 star 快照 ($(date -u +%Y-%m-%d))"
+            git push
+          fi

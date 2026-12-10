@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# 运行产物（周报输出，不提交）
+output/
+
+# 本地数据（快照由工作流提交，本地可忽略临时文件）
+# 注意：data/snapshots/*.json 需要提交，故不忽略该目录
+
+# 系统
+.DS_Store
