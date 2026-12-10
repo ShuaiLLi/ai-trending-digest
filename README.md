@@ -49,7 +49,7 @@ ai-trending-digest/
 
 GitHub API token 使用 Actions 自动提供的 `GITHUB_TOKEN`，**无需手动设置**。若想提高 API 配额，可额外设置 `GH_TOKEN`（个人访问令牌 PAT）。
 
-邮件发送相关配置全部通过 repo secrets 注入，**不要把真实邮箱或密码写进代码**。本仓库使用 Gmail SMTP 发件，收件人为 `RECIPIENT_EMAIL_PLACEHOLDER`（已设置为 `TO_EMAIL`）。
+邮件发送相关配置全部通过 repo secrets 注入，**不要把真实邮箱或密码写进代码**。本仓库使用 Gmail SMTP 发件，收件人为 `你的收件邮箱`（已设置为 `TO_EMAIL`）。
 
 ### Gmail 应用专用密码（App Password）
 
@@ -67,7 +67,7 @@ GitHub API token 使用 Actions 自动提供的 `GITHUB_TOKEN`，**无需手动�
 | `SMTP_PORT` | SMTP 端口（465=SSL，587=STARTTLS） | `465` |
 | `SMTP_USER` | 发件邮箱（你的 Gmail 地址） | `youremail@gmail.com` |
 | `SMTP_PASS` | Gmail 应用专用密码 | `abcd efgh ijkl mnop` |
-| `TO_EMAIL` | 收件邮箱（已设置） | `RECIPIENT_EMAIL_PLACEHOLDER` |
+| `TO_EMAIL` | 收件邮箱（已设置） | `你的收件邮箱` |
 | `GH_TOKEN`（可选） | 个人访问令牌，提高 GitHub API 配额 | `ghp_xxxxxxxxxxxx` |
 
 ### 设置命令示例
@@ -80,7 +80,7 @@ gh secret set SMTP_USER -R ShuaiLLi/ai-trending-digest -b "youremail@gmail.com"
 gh secret set SMTP_PASS -R ShuaiLLi/ai-trending-digest -b "你的16位应用专用密码"
 
 # 收件人（已设置，如需更新可重新执行）
-gh secret set TO_EMAIL   -R ShuaiLLi/ai-trending-digest -b "RECIPIENT_EMAIL_PLACEHOLDER"
+gh secret set TO_EMAIL   -R ShuaiLLi/ai-trending-digest -b "你的收件邮箱"
 
 # 可选：提高 GitHub API 配额（需要 repo / public_repo 读权限的 PAT）
 gh secret set GH_TOKEN   -R ShuaiLLi/ai-trending-digest -b "ghp_你的个人访问令牌"
@@ -139,7 +139,7 @@ python -m ai_trending_digest
 # 如需在本地测试邮件发送，可设置 SMTP 环境变量：
 # export SMTP_HOST=smtp.gmail.com SMTP_PORT=465 \
 #        SMTP_USER=youremail@gmail.com SMTP_PASS=应用专用密码 \
-#        TO_EMAIL=RECIPIENT_EMAIL_PLACEHOLDER
+#        TO_EMAIL=你的收件邮箱
 # python -m ai_trending_digest
 ```
 
