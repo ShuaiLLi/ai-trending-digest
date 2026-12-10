@@ -75,29 +75,35 @@ def _request(url: str, token: str | None) -> Any:
     raise last_err or GitHubAPIError("未知错误")
 
 
-def _build_queries() -> list[str]:
-    """构造全部搜索 query（不含排序与分页参数）。"""
-    queries: list[str] = []
+def _build_queries(trend_terms: list[str], extra_keywords: list[str]) -> list[tuple[str, str | None]]:
+    """构造全部搜索 query，返回 [(query, 来源标记)]；主查询来源为 None。"""
+    queries: list[tuple[str, str | None]] = []
     min_stars = config.MIN_STARS
 
     # 1. 按主题（覆盖单复数/同义变体）
     for topic in config.TOPICS:
-        queries.append(f"topic:{topic} stars:>{min_stars}")
+        queries.append((f"topic:{topic} stars:>{min_stars}", None))
 
     # 2. 关键词
     for kw in config.KEYWORDS:
-        queries.append(f"{kw} stars:>{min_stars}")
+        queries.append((f"{kw} stars:>{min_stars}", None))
 
     # 3. 按创建时间窗口抓"新开源"项目（低 star 门槛）
     for days, floor in config.YOUNG_TOPIC_WINDOWS:
         since = config.days_ago_iso(days)
         for topic in config.YOUNG_TOPICS:
-            queries.append(f"topic:{topic} created:>{since} stars:>{floor}")
+            queries.append((f"topic:{topic} created:>{since} stars:>{floor}", None))
 
     days, floor = config.YOUNG_KEYWORD_WINDOW
     since = config.days_ago_iso(days)
     for kw in config.YOUNG_KEYWORDS:
-        queries.append(f"{kw} created:>{since} stars:>{floor}")
+        queries.append((f"{kw} created:>{since} stars:>{floor}", None))
+
+    # 4. 谷歌趋势热词 / 外部热词（发现层）：转成 GitHub 搜索
+    for term, tag in [(t, f"趋势:{t}") for t in trend_terms] + [
+        (k, f"热词:{k}") for k in extra_keywords
+    ]:
+        queries.append((f'"{term}" stars:>{min_stars // 2}', tag))
 
     return queries
 
@@ -142,22 +148,32 @@ def _normalize(item: dict) -> dict:
     }
 
 
-def collect() -> tuple[list[dict], dict]:
-    """收集 AI 相关项目，去重 + AI 相关性过滤后返回 (列表, 统计)。"""
+def collect(trend_terms: list[str] | None = None, extra_keywords: list[str] | None = None) -> tuple[list[dict], dict]:
+    """收集 AI 相关项目，去重 + AI 相关性过滤后返回 (列表, 统计)。
+
+    trend_terms / extra_keywords：来自谷歌趋势或手动注入的热词，
+    只命中它们的项目会带上 via_trend 标记。
+    """
     token = config.github_token()
     if not token:
         print("[warn] 未检测到 GITHUB_TOKEN / GH_TOKEN，将以匿名方式调用（配额极低，可能失败）。")
 
-    queries = _build_queries()
-    print(f"[info] 共 {len(queries)} 条搜索 query（每页 {config.SEARCH_PER_PAGE} 条）。")
+    trend_terms = trend_terms or []
+    extra_keywords = extra_keywords or []
+    queries = _build_queries(trend_terms, extra_keywords)
+    print(f"[info] 共 {len(queries)} 条搜索 query（每页 {config.SEARCH_PER_PAGE} 条，"
+          f"其中趋势/热词 {len(trend_terms) + len(extra_keywords)} 条）。")
 
     merged: dict[str, dict] = {}
-    for i, q in enumerate(queries, 1):
+    sources: dict[str, str] = {}
+    for i, (q, tag) in enumerate(queries, 1):
         print(f"[info] ({i}/{len(queries)}) 搜索: {q}")
         for item in _search_repositories(q, token):
             norm = _normalize(item)
             if norm["full_name"]:
                 merged.setdefault(norm["full_name"], norm)
+                if tag:
+                    sources.setdefault(norm["full_name"], tag)
         time.sleep(SEARCH_RATE_SLEEP)
 
     total = len(merged)
@@ -167,8 +183,19 @@ def collect() -> tuple[list[dict], dict]:
         for name, r in merged.items()
         if config.is_ai_relevant(name, r["description"], r["topics"])
     }
-    stats = {"queries": len(queries), "candidates": total, "after_filter": len(filtered)}
-    print(f"[info] 去重后候选 {total} 个，AI 相关性过滤后 {len(filtered)} 个（滤掉 {total - len(filtered)} 个）。")
+    # 附加趋势来源标记
+    for name in filtered:
+        filtered[name]["via_trend"] = sources.get(name)
+
+    trend_hits = sum(1 for r in filtered.values() if r.get("via_trend"))
+    stats = {
+        "queries": len(queries),
+        "candidates": total,
+        "after_filter": len(filtered),
+        "trend_hits": trend_hits,
+    }
+    print(f"[info] 去重后候选 {total} 个，AI 相关性过滤后 {len(filtered)} 个（滤掉 {total - len(filtered)} 个）；"
+          f"经趋势/热词发现的 {trend_hits} 个。")
     return list(filtered.values()), stats
 
 

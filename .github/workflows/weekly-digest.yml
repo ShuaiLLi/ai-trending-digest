@@ -42,6 +42,10 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           TO_EMAIL: ${{ secrets.TO_EMAIL }}
+          # 外部热词（可选）：在仓库 Settings -> Secrets and variables -> Actions ->
+          # Variables 里建一个 EXTRA_KEYWORDS（逗号分隔），即可把抖音热榜/微博热搜
+          # 等任意渠道看到的新词注入发现层；不设则跳过。
+          EXTRA_KEYWORDS: ${{ vars.EXTRA_KEYWORDS }}
         run: python -m ai_trending_digest
 
       - name: 上传周报产物

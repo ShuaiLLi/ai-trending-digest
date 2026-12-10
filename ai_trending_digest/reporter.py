@@ -77,6 +77,22 @@ def partition(repos: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
 def _esc_desc(s: str) -> str:
     return (s or "（无描述）").replace("|", "\\|").replace("\n", " ")
 
+def _trend_header(stats: dict) -> list[str]:
+    """报告头部的热词说明。"""
+    lines = []
+    if stats.get("trend_terms"):
+        lines.append(f"> 🔥 谷歌趋势 AI 热词（本期发现层）：{', '.join(stats['trend_terms'])}")
+    if stats.get("extra_keywords"):
+        lines.append(f"> 📌 外部热词：{', '.join(stats['extra_keywords'])}")
+    if stats.get("trend_hits"):
+        lines.append(f"> 经热词发现的项目 {stats['trend_hits']} 个，榜单中以 🔥 标记。")
+    return lines
+
+
+def _name_cell(r: dict) -> str:
+    badge = f"🔥{r['via_trend']} " if r.get("via_trend") else ""
+    return f"{badge}[{r['full_name']}]({r['html_url']})"
+
 
 def generate_markdown(repos: list[dict], stats: dict) -> str:
     movers, new_faces, new_repos = partition(repos)
@@ -90,6 +106,7 @@ def generate_markdown(repos: list[dict], stats: dict) -> str:
         f"> 本期候选池 {stats.get('after_filter', len(repos))} 个项目"
         f"（搜索候选 {stats.get('candidates', '?')}，AI 相关性过滤掉 {stats.get('filtered', '?')}）。",
         f"> 目标：发现**新兴起的 AI 项目**——包括刚开源、star 起飞的新面孔。",
+        *_trend_header(stats),
         "",
     ]
 
@@ -102,7 +119,7 @@ def generate_markdown(repos: list[dict], stats: dict) -> str:
         ]
         for i, r in enumerate(movers, 1):
             lines.append(
-                f"| {i} | [{r['full_name']}]({r['html_url']}) | +{r['star_delta']} "
+                f"| {i} | {_name_cell(r)} | +{r['star_delta']} "
                 f"| {r['stars']} | {r['language']} | {_esc_desc(r['description'])} |"
             )
     else:
@@ -126,7 +143,7 @@ def generate_markdown(repos: list[dict], stats: dict) -> str:
             age_s = f"{age}天" if age is not None else "—"
             mom_s = f"{r['stars'] / max(age, 1):.0f}" if age else "—"
             lines.append(
-                f"| {i} | [{r['full_name']}]({r['html_url']}) | {r['stars']} "
+                f"| {i} | {_name_cell(r)} | {r['stars']} "
                 f"| {age_s} | {mom_s} | {r['language']} | {_esc_desc(r['description'])} |"
             )
     else:
@@ -149,7 +166,7 @@ def generate_markdown(repos: list[dict], stats: dict) -> str:
             age = age_days(r)
             age_s = f"{age}天" if age is not None else "—"
             lines.append(
-                f"| {i} | [{r['full_name']}]({r['html_url']}) | {r['stars']} "
+                f"| {i} | {_name_cell(r)} | {r['stars']} "
                 f"| {age_s} | {r['language']} | {_esc_desc(r['description'])} |"
             )
     else:
@@ -172,7 +189,8 @@ def _row(cells: list[str]) -> str:
 
 
 def _link(r: dict) -> str:
-    return f'<a href="{_esc(r["html_url"])}">{_esc(r["full_name"])}</a>'
+    badge = f"🔥{_esc(r['via_trend'])} " if r.get("via_trend") else ""
+    return f"{badge}<a href=\"{_esc(r['html_url'])}\">{_esc(r['full_name'])}</a>"
 
 
 def generate_html(repos: list[dict], stats: dict) -> str:
@@ -230,6 +248,15 @@ def generate_html(repos: list[dict], stats: dict) -> str:
             + table(["#", "项目", "总⭐", "开源天数", "主要语言", "一句话描述"], rows)
         )
 
+    trend_bits = []
+    if stats.get("trend_terms"):
+        trend_bits.append(f"🔥 谷歌趋势 AI 热词（本期发现层）：{_esc(', '.join(stats['trend_terms']))}")
+    if stats.get("extra_keywords"):
+        trend_bits.append(f"📌 外部热词：{_esc(', '.join(stats['extra_keywords']))}")
+    if stats.get("trend_hits"):
+        trend_bits.append(f"经热词发现的项目 {stats['trend_hits']} 个，榜单中以 🔥 标记")
+    trend_html = ('<div class="meta">' + "；".join(trend_bits) + "</div>") if trend_bits else ""
+
     empty = [
         "<h2>🌟 新上榜黑马</h2><p>（本期无）</p>",
         "<h2>🐣 新开源项目</h2><p>（本期无）</p>",
@@ -260,6 +287,7 @@ def generate_html(repos: list[dict], stats: dict) -> str:
 <body>
 <h1>AI 热门项目周报 ({_today_cn()})</h1>
 <div class="meta">本期候选池 {stats.get('after_filter', len(repos))} 个项目（搜索候选 {stats.get('candidates', '?')}，AI 相关性过滤掉 {stats.get('filtered', '?')}）。目标：发现新兴起的 AI 项目，包括刚开源、star 起飞的新面孔。</div>
+{trend_html}
 {content}
 <p style="color:#57606a;font-size:12px;margin-top:24px">由
 <a href="https://github.com/ShuaiLLi/ai-trending-digest">ai-trending-digest</a> 自动生成。</p>

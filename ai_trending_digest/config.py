@@ -103,6 +103,20 @@ REFETCH_SLEEP = float(os.getenv("REFETCH_SLEEP", "0.3"))    # 每次请求间隔
 SNAPSHOT_MAX_REPOS = int(os.getenv("SNAPSHOT_MAX_REPOS", "2000"))
 
 # ---------------------------------------------------------------------------
+# 谷歌趋势热词（发现层）
+# ---------------------------------------------------------------------------
+# Google Trends 官方 RSS 每日热搜 -> AI 相关热词 -> 转成 GitHub 搜索 query。
+# 热词只作发现输入，不作评分信号；拉取失败自动降级，不影响主流程。
+TRENDS_ENABLED = os.getenv("TRENDS_ENABLED", "1") not in ("0", "false", "no")
+# Google Trends 不支持 geo=CN（400），默认用英语区+亚洲区
+TRENDS_GEOS = os.getenv("TRENDS_GEOS", "US,GB,IN,JP")
+TRENDS_MAX_QUERIES = int(os.getenv("TRENDS_MAX_QUERIES", "10"))
+
+# 外部热词（手动注入）：逗号分隔，可填从抖音热榜/微博热搜等任意渠道看到的新词，
+# 会与谷歌趋势热词走同一管道（转成 GitHub 搜索 query）。
+EXTRA_KEYWORDS = [k.strip() for k in os.getenv("EXTRA_KEYWORDS", "").split(",") if k.strip()]
+
+# ---------------------------------------------------------------------------
 # AI 相关性过滤（把 topic:ai 混进来的非 AI 大库滤掉，如 UI 组件库/面试指南）
 # ---------------------------------------------------------------------------
 # 命中任一 topic 即视为 AI 相关（TOPICS 全集 + 常见变体）

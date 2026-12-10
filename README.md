@@ -21,14 +21,22 @@
    - 8 组关键词（搜仓库名/描述，如 "agent framework"、"ai gateway"）
    - **按创建时间的低门槛窗口查询**（近 7 天 `stars:>5`、近 30 天 `stars:>20`、近 90 天 `stars:>100`）
      —— 专门抓“昨天才开源”的新项目；新项目往往还没打 topic，所以同时用名字/描述关键词搜
-2. **回访旧池**：上周快照中的项目（按 star 取前 500）逐个 `GET /repos` 刷新，
+2. **趋势热词发现（发现层）**：拉取 Google Trends 官方 RSS 每日热搜（US/GB/IN/JP），
+   筛出 AI 相关热词（词本身或关联新闻命中 AI 关键词），转成 GitHub 搜索 query。
+   静态词表覆盖不到的新概念可能先在搜索趋势上冒头；热词命中的项目在榜单中标 🔥。
+   - 热词只作发现输入，不作评分信号（搜索量≠项目质量）
+   - 全链路优雅降级：拉取失败只打警告，不影响主流程
+   - CI（海外节点）可直连；本地大陆网络需代理（urllib 自动读系统代理或设 `HTTPS_PROXY`）
+   - **外部热词**：可设 repo variable `EXTRA_KEYWORDS`（逗号分隔）手动注入任意渠道的新词
+     （如抖音热榜/微博热搜上看到的），与谷歌趋势热词走同一管道
+3. **回访旧池**：上周快照中的项目（按 star 取前 500）逐个 `GET /repos` 刷新，
    即使某项目本周跌出搜索结果，它的增量数据也不会丢失。
-3. **AI 相关性过滤**：topic 命中 AI 集合，或名字/描述含 AI 关键词；滤掉 `topic:ai`
+4. **AI 相关性过滤**：topic 命中 AI 集合，或名字/描述含 AI 关键词；滤掉 `topic:ai`
    混进来的非 AI 项目（UI 组件库、面试指南等）。
-4. **计算增量**：上周也在池中的项目得到精确 7 天 star 增量；新面孔无基线，
+5. **计算增量**：上周也在池中的项目得到精确 7 天 star 增量；新面孔无基线，
    用「动量 = 总 star ÷ 开源至今天数」排序。
-5. **生成周报**（三个板块，见下）并发送邮件；未配置 SMTP 时只写文件。
-6. **保存快照**：把本周数据（含 `created_at`）写入 `data/snapshots/snapshot-YYYY-MM-DD.json`
+6. **生成周报**（三个板块，见下）并发送邮件；未配置 SMTP 时只写文件。
+7. **保存快照**：把本周数据（含 `created_at`）写入 `data/snapshots/snapshot-YYYY-MM-DD.json`
    并由工作流提交回 `main`，供下次对比。
 
 ### 周报板块
@@ -173,6 +181,10 @@ python -m ai_trending_digest
 | `REFETCH_MAX` | `500` | 每周回访旧池项目数上限 |
 | `REFETCH_MIN_STARS` | `150` | 低于此 star 的旧池项目不回访 |
 | `SNAPSHOT_MAX_REPOS` | `2000` | 快照最多保留项目数 |
+| `TRENDS_ENABLED` | `1` | 是否启用谷歌趋势热词发现层 |
+| `TRENDS_GEOS` | `US,GB,IN,JP` | 谷歌趋势地区（不支持 CN，400） |
+| `TRENDS_MAX_QUERIES` | `10` | 最多取多少个热词转成搜索 query |
+| `EXTRA_KEYWORDS` | `（空）` | 外部热词，逗号分隔（也可设为 repo variable） |
 | `SEARCH_PER_PAGE` | `100` | 每条搜索 query 单页返回数 |
 | `MIN_STARS` | `100` | 主查询候选池最小 star 阈值 |
 | `OUTPUT_DIR` | `./output` | 周报输出目录 |

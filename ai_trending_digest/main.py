@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sys
 
-from . import collector, config, mailer, reporter, snapshot
+from . import collector, config, mailer, reporter, snapshot, trends
 
 
 def main() -> int:
@@ -22,8 +22,12 @@ def main() -> int:
     if not token:
         print("[warn] 未设置 GITHUB_TOKEN/GH_TOKEN，将以匿名身份调用 GitHub API（配额很低）。")
 
-    # 1. 宽撒网收集候选项目（含"新开源"低门槛窗口查询）
-    repos, stats = collector.collect()
+    # 1. 谷歌趋势热词（发现层，失败自动降级）
+    trend_terms = trends.fetch_ai_trend_terms() if config.TRENDS_ENABLED else []
+    trend_names = [t for t, _ in trend_terms]
+
+    # 2. 宽撒网收集候选项目（含"新开源"低门槛窗口查询 + 趋势/外部热词）
+    repos, stats = collector.collect(trend_names, config.EXTRA_KEYWORDS)
     if not repos:
         print("[error] 未收集到任何项目，退出。")
         return 1
@@ -54,6 +58,8 @@ def main() -> int:
 
     # 5. 生成三板块周报
     stats["filtered"] = stats.get("candidates", 0) - stats.get("after_filter", 0)
+    stats["trend_terms"] = trend_names
+    stats["extra_keywords"] = config.EXTRA_KEYWORDS
     md = reporter.generate_markdown(repos, stats)
     html_body = reporter.generate_html(repos, stats)
     reporter.save_report(md, html_body)
